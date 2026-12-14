@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PCR 引子最佳化 PCR Primer Optimizer</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#0b1220;color:#e8eef7;line-height:1.55}
+header{padding:22px 16px 8px;max-width:1080px;margin:auto}h1{margin:0;font-size:1.55rem}.sub{color:#9fb3c8;margin-top:4px}
+main{max-width:1080px;margin:auto;padding:12px 16px 30px;display:grid;gap:14px}
+.card{background:#131e33;border:1px solid #263650;border-radius:14px;padding:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
+label{font-size:.88rem;color:#b9c9dc;display:block}input,select,textarea{width:100%;margin-top:4px;padding:9px;border-radius:9px;border:1px solid #33507a;background:#0d1729;color:#e8eef7;font:inherit}
+textarea{font-family:ui-monospace,monospace;font-size:.82rem;word-break:break-all}
+button{background:#f59e0b;color:#1a1205;border:0;border-radius:10px;padding:10px 18px;font-weight:700;cursor:pointer;font:inherit}
+button.ghost{background:#1d2f4d;color:#dbe7f5}button:active{transform:scale(.98)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.val{color:#fbbf24;font-weight:700}
+table{width:100%;border-collapse:collapse;font-size:.83rem}th,td{padding:7px 6px;border-bottom:1px solid #263650;text-align:left;vertical-align:top}
+.mono{font-family:ui-monospace,monospace;word-break:break-all}.scroll{overflow-x:auto}
+canvas{width:100%;height:200px;background:#0d1729;border-radius:10px}
+.pill{display:inline-block;padding:1px 8px;border-radius:99px;background:#1d2f4d;font-size:.76rem;margin:2px}
+.good{color:#4ade80}.warn{color:#fbbf24}.bad{color:#f87171}
+footer{max-width:1080px;margin:auto;padding:0 16px 28px;color:#8aa0b8;font-size:.82rem}
+details summary{cursor:pointer;color:#fbbf24}
+</style></head><body>
+<header><h1>🧬 PCR 引子最佳化 <span style="color:#f59e0b">Primer Optimizer</span></h1>
+<p class="sub">最近鄰（nearest-neighbor）熱力學模型計算 Tm、髮夾／二聚體自由能 ΔG，並在多重約束下搜尋最佳引子對。範例模板為合成示意序列。</p></header>
+<main>
+<section class="card"><h2 style="margin-top:0">模板序列與約束</h2>
+<label>模板 DNA（A/C/G/T，合成示意資料，可貼上自己的序列）
+<textarea id="template" rows="5"></textarea></label>
+<div class="row" style="margin:8px 0"><button class="ghost" id="preset1">範例模板 A（~900 bp）</button>
+<button class="ghost" id="preset2">範例模板 B（GC-rich）</button><span id="tplInfo" class="pill"></span></div>
+<div class="grid">
+<label>目標 Tm（°C）<span class="val" id="vTm"></span><input type="range" id="tmTarget" min="52" max="70" step="0.5" value="60"></label>
+<label>產物長度目標（bp）<span class="val" id="vProd"></span><input type="range" id="prodTarget" min="100" max="800" step="10" value="350"></label>
+<label>引子長度範圍
+<select id="lenRange"><option value="18,22">18–22 nt</option><option value="18,25" selected>18–25 nt</option><option value="20,28">20–28 nt</option></select></label>
+<label>Na⁺ 濃度（mM）<span class="val" id="vSalt"></span><input type="range" id="salt" min="10" max="200" step="5" value="50"></label>
+<label>引子濃度（nM）<span class="val" id="vConc"></span><input type="range" id="conc" min="50" max="1000" step="50" value="250"></label>
+<label>GC% 允許範圍
+<select id="gcRange"><option value="35,65">35–65%</option><option value="40,60" selected>40–60%</option><option value="30,70">30–70%</option></select></label>
+</div>
+<div class="row" style="margin-top:12px"><button id="search">🔍 搜尋最佳引子對</button><span id="status"></span></div>
+</section>
+
+<section class="card"><h2 style="margin-top:0">候選引子 Tm 沿模板分佈</h2>
+<canvas id="plot" width="1000" height="200"></canvas>
+<p style="color:#9fb3c8;font-size:.85rem;margin:6px 0 0">每點為一個位置上 20-mer 的 Tm；橘線為目標 Tm。GC-rich 區域 Tm 偏高、AT-rich 區域偏低——搜尋會自動調整引子長度補償。</p></section>
+
+<section class="card"><h2 style="margin-top:0">最佳引子對（依綜合罰分排序，越低越好）</h2>
+<div class="scroll"><table><thead><tr><th>#</th><th>Forward 引子</th><th>Reverse 引子</th><th>產物</th><th>Tm F/R（ΔTm）</th><th>GC F/R</th><th>髮夾 ΔG</th><th>異源二聚體 ΔG</th><th>罰分</th></tr></thead>
+<tbody id="results"></tbody></table></div>
+<p id="pairNote" style="color:#9fb3c8;font-size:.85rem"></p></section>
+
+<section class="card"><h2 style="margin-top:0">單一引子分析</h2>
+<div class="grid"><label>引子序列<input id="single" value="ACGTTGCAAGTCCTGATCGA" class="mono"></label>
+<div><button id="analyze" style="margin-top:22px">分析</button></div></div>
+<div id="singleOut" style="margin-top:10px"></div>
+<details style="margin-top:10px"><summary>模型說明（SantaLucia 1998 統一最近鄰參數）</summary>
+<p style="color:#b9c9dc;font-size:.9rem">Tm = ΔH·1000 / (ΔS<sub>salt</sub> + R·ln(C<sub>T</sub>/4)) − 273.15，其中 ΔH、ΔS 為各雙核苷酸最近鄰參數加總（含起始項與末端 A·T 罰分），鹽校正 ΔS<sub>salt</sub> = ΔS + 0.368·(N/2)·ln[Na⁺]。髮夾與二聚體 ΔG<sub>37</sub> 以最佳配對莖部（stem）的最近鄰 ΔG 加總加環（loop）罰分估計，屬簡化模型：未含 Mg²⁺、DMSO、錯配與次佳結構的配分函數，實務設計仍應以 Primer3 等工具複核。</p></details>
+</section>
+</main>
+<footer>免責聲明：本網站為非營利教育用途，熱力學參數與 ΔG 為教學簡化模型，範例模板為合成示意資料；引子設計結果不保證實驗成功，正式實驗前請以專業工具與實測驗證。</footer>
+<script>
+"use strict";
+// SantaLucia (1998) unified NN parameters: [dH kcal/mol, dS cal/(mol K)]
+const NN={AA:[-7.9,-22.2],TT:[-7.9,-22.2],AT:[-7.2,-20.4],TA:[-7.2,-21.3],
+CA:[-8.5,-22.7],TG:[-8.5,-22.7],GT:[-8.4,-22.4],AC:[-8.4,-22.4],
+CT:[-7.8,-21.0],AG:[-7.8,-21.0],GA:[-8.2,-22.2],TC:[-8.2,-22.2],
+CG:[-10.6,-27.2],GC:[-9.8,-24.4],GG:[-8.0,-19.9],CC:[-8.0,-19.9]};
+const COMP={A:"T",T:"A",C:"G",G:"C"};
+function clean(s){return String(s||"").toUpperCase().replace(/[^ACGT]/g,"");}
+function revComp(s){s=clean(s);let o="";for(let i=s.length-1;i>=0;i--)o+=COMP[s[i]];return o;}
+function gcContent(s){s=clean(s);if(!s.length)return 0;let g=0;for(const c of s)if(c==="G"||c==="C")g++;return g/s.length;}
+function nnSums(s){let dH=0.2,dS=-5.7; // initiation
+  for(let i=0;i+1<s.length;i++){const p=NN[s.substr(i,2)];if(p){dH+=p[0];dS+=p[1];}}
+  for(const end of [s[0],s[s.length-1]])if(end==="A"||end==="T"){dH+=2.2;dS+=6.9;} // terminal AT penalty
+  return{dH,dS};}
+function calcTm(seq,opts){opts=opts||{};const s=clean(seq);if(s.length<2)return NaN;
+  const saltM=(opts.saltMm==null?50:opts.saltMm)/1000, concM=(opts.concNm==null?250:opts.concNm)*1e-9;
+  const{dH,dS}=nnSums(s);
+  const dSalt=dS+0.368*(s.length/2)*Math.log(saltM);
+  const selfComp=(s===revComp(s));
+  const denom=dSalt+1.987*Math.log(selfComp?concM:concM/4);
+  return dH*1000/denom-273.15;}
+function dg37Step(dinuc){const p=NN[dinuc];return p?p[0]-310.15*p[1]/1000:0;} // kcal/mol
+// Best hairpin: stem pairs (i..i+k-1) with revcomp segment ending at j, loop>=3
+function hairpinDG(seq){const s=clean(seq),n=s.length;let best=0,bestInfo=null;
+  for(let i=0;i<n;i++)for(let j=i+5;j<n;j++){ // stem start i, stem end (3' side) j
+    let k=0;while(i+k<j-k&&s[i+k]===COMP[s[j-k]])k++;
+    for(let stem=3;stem<=k;stem++){const loop=j-i-2*stem+1;if(loop<3)continue;
+      let dg=0;for(let t=0;t<stem-1;t++)dg+=dg37Step(s.substr(i+t,2));
+      dg+=1.8+0.35*Math.max(0,loop-3); // loop initiation penalty (simplified)
+      if(dg<best){best=dg;bestInfo={i,j,stem,loop};}}}
+  return{dg:best,info:bestInfo};}
+// Best dimer: align a against revComp(b) at all offsets; score contiguous complementary runs
+function dimerDG(a,b){a=clean(a);const rc=revComp(b);let best=0,bestRun=0;
+  for(let off=-(rc.length-1);off<a.length;off++){
+    let runStart=-1;
+    for(let i=0;i<=a.length;i++){const j=i-off;
+      const match=i<a.length&&j>=0&&j<rc.length&&a[i]===rc[j];
+      if(match&&runStart<0)runStart=i;
+      if(!match&&runStart>=0){const len=i-runStart;
+        if(len>=2){let dg=0;for(let t=runStart;t<i-1;t++)dg+=dg37Step(a.substr(t,2));
+          dg+=1.0; // initiation
+          if(dg<best){best=dg;bestRun=len;}}
+        runStart=-1;}}}
+  return{dg:best,run:bestRun};}
+function threePrimeDG(seq){const s=clean(seq);const tail=s.slice(-5);let dg=0;
+  for(let i=0;i+1<tail.length;i++)dg+=dg37Step(tail.substr(i,2));return dg;}
+function maxHomopolymer(s){let m=0,c=0,prev="";for(const ch of clean(s)){c=ch===prev?c+1:1;prev=ch;m=Math.max(m,c);}return m;}
+function analyzePrimer(seq,opts){opts=opts||{};const s=clean(seq);
+  const tm=calcTm(s,opts),gc=gcContent(s),hp=hairpinDG(s),sd=dimerDG(s,s),tp=threePrimeDG(s);
+  const clamp=(s.endsWith("G")||s.endsWith("C"));
+  return{seq:s,len:s.length,tm,gc,hairpin:hp.dg,selfDimer:sd.dg,threePrime:tp,
+    homopolymer:maxHomopolymer(s),gcClamp:clamp};}
+function scorePrimer(a,opts){opts=opts||{};const target=opts.tmTarget==null?60:opts.tmTarget;
+  let p=Math.abs(a.tm-target)*2.2;
+  p+=Math.max(0,0.40-a.gc)*60+Math.max(0,a.gc-0.60)*60;
+  p+=Math.max(0,-2-a.hairpin)*3;            // hairpin dg < -2 penalized
+  p+=Math.max(0,-3-a.selfDimer)*3;
+  p+=Math.max(0,a.homopolymer-3)*4;
+  p+=a.gcClamp?0:1.5;
+  p+=Math.max(0,-9-a.threePrime)*1.5;       // overly stable 3' end
+  p+=Math.max(0,a.threePrime+3)*1.0;        // too weak 3' end
+  return p;}
+function candidates(tpl,from,to,opts,reverse){const out=[];
+  const[minL,maxL]=opts.lenRange,[gcLo,gcHi]=opts.gcRange;
+  for(let pos=from;pos<to;pos++)for(let L=minL;L<=maxL;L++){
+    if(pos+L>tpl.length)continue;
+    const frag=tpl.substr(pos,L),seq=reverse?revComp(frag):frag;
+    const gc=gcContent(seq);if(gc<gcLo||gc>gcHi)continue;
+    if(maxHomopolymer(seq)>=5)continue;
+    const a=analyzePrimer(seq,opts);
+    if(Math.abs(a.tm-opts.tmTarget)>4)continue;
+    if(a.hairpin<-4||a.selfDimer<-6)continue;
+    a.pos=pos;a.score=scorePrimer(a,opts);out.push(a);}
+  out.sort((x,y)=>x.score-y.score);return out;}
+function searchPairs(template,opts){opts=Object.assign({tmTarget:60,prodTarget:350,lenRange:[18,25],
+  gcRange:[0.40,0.60],saltMm:50,concNm:250,topN:10},opts||{});
+  const tpl=clean(template);if(tpl.length<opts.prodTarget*0.6)return{pairs:[],fwdCount:0,revCount:0,error:"模板太短"};
+  const prodLo=Math.max(60,opts.prodTarget*0.75),prodHi=opts.prodTarget*1.3;
+  // forward primers in first 55% , reverse binding sites downstream
+  const fwd=candidates(tpl,0,Math.floor(tpl.length*0.6),opts,false).slice(0,120);
+  const rev=candidates(tpl,Math.floor(tpl.length*0.25),tpl.length-opts.lenRange[0],opts,true).slice(0,160);
+  const pairs=[];
+  for(const f of fwd)for(const r of rev){
+    const product=(r.pos+r.len)-f.pos;
+    if(product<prodLo||product>prodHi)continue;
+    const dTm=Math.abs(f.tm-r.tm);if(dTm>3)continue;
+    const hetero=dimerDG(f.seq,r.seq).dg;if(hetero<-7)continue;
+    const score=f.score+r.score+dTm*3+Math.max(0,-3-hetero)*4+Math.abs(product-opts.prodTarget)/opts.prodTarget*6;
+    pairs.push({forward:f,reverse:r,product,dTm,heteroDimer:hetero,score});}
+  pairs.sort((a,b)=>a.score-b.score);
+  // de-duplicate near-identical positions
+  const picked=[];
+  for(const p of pairs){if(picked.some(q=>Math.abs(q.forward.pos-p.forward.pos)<5&&Math.abs(q.reverse.pos-p.reverse.pos)<5))continue;
+    picked.push(p);if(picked.length>=opts.topN)break;}
+  return{pairs:picked,fwdCount:fwd.length,revCount:rev.length};}
+// deterministic synthetic templates
+function synthTemplate(seed,len,gcBias){let x=seed>>>0;const rnd=()=>{x=(x*1664525+1013904223)>>>0;return x/4294967296;};
+  let s="",prev="A";const trans={A:.3,C:.25,G:.25,T:.2};
+  for(let i=0;i<len;i++){const r=rnd();let c;
+    const gcP=gcBias+(prev==="G"||prev==="C"?0.12:-0.05);
+    if(r<gcP)c=rnd()<0.5?"G":"C";else c=rnd()<0.5?"A":"T";
+    if(c===prev&&rnd()<0.6)c=COMP[c];s+=c;prev=c;}
+  return s;}
+const state={result:null};
+const $=id=>document.getElementById(id);
+function readOpts(){const lr=$("lenRange").value.split(",").map(Number),gr=$("gcRange").value.split(",").map(Number);
+  return{tmTarget:+$("tmTarget").value,prodTarget:+$("prodTarget").value,lenRange:lr,
+    gcRange:[gr[0]/100,gr[1]/100],saltMm:+$("salt").value,concNm:+$("conc").value,topN:10};}
+function syncLabels(){$("vTm").textContent=" "+$("tmTarget").value+"°C";$("vProd").textContent=" "+$("prodTarget").value+" bp";
+  $("vSalt").textContent=" "+$("salt").value+" mM";$("vConc").textContent=" "+$("conc").value+" nM";
+  const t=clean($("template").value);$("tplInfo").textContent=t.length+" bp · GC "+(gcContent(t)*100).toFixed(1)+"%";}
+function drawPlot(){const cv=$("plot");if(!cv||!cv.getContext)return;const ctx=cv.getContext("2d");if(!ctx)return;
+  const tpl=clean($("template").value),opts=readOpts(),W=cv.width,H=cv.height;
+  ctx.clearRect(0,0,W,H);ctx.strokeStyle="#33507a";ctx.strokeRect(0.5,0.5,W-1,H-1);
+  const y=tm=>H-((tm-40)/40)*(H-16)-8;
+  ctx.strokeStyle="#f59e0b";ctx.setLineDash([6,4]);ctx.beginPath();ctx.moveTo(0,y(opts.tmTarget));ctx.lineTo(W,y(opts.tmTarget));ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle="#38bdf8";
+  for(let i=0;i+20<=tpl.length;i+=3){const tm=calcTm(tpl.substr(i,20),opts);
+    ctx.fillRect(i/tpl.length*W,y(tm),2,2);}
+  ctx.fillStyle="#9fb3c8";ctx.font="12px sans-serif";ctx.fillText("20-mer Tm (°C) vs 模板位置",10,16);}
+function fmt(n,d){return isFinite(n)?n.toFixed(d==null?1:d):"—";}
+function runSearch(){syncLabels();const tpl=clean($("template").value),opts=readOpts();
+  const t0=Date.now();const res=searchPairs(tpl,opts);state.result=res;
+  $("status").textContent="候選 F "+res.fwdCount+" · R "+res.revCount+" · "+(Date.now()-t0)+" ms";
+  const tb=$("results");tb.innerHTML="";
+  if(!res.pairs.length){tb.innerHTML='<tr><td colspan="9" class="warn">在此約束下找不到引子對——試著放寬 GC 範圍、調整目標 Tm 或產物長度。</td></tr>';}
+  res.pairs.forEach((p,i)=>{const tr=document.createElement("tr");
+    tr.innerHTML="<td>"+(i+1)+"</td><td class='mono'>"+p.forward.seq+"<br><span class='pill'>@"+(p.forward.pos+1)+" · "+p.forward.len+" nt</span></td>"+
+    "<td class='mono'>"+p.reverse.seq+"<br><span class='pill'>@"+(p.reverse.pos+1)+" · "+p.reverse.len+" nt</span></td>"+
+    "<td>"+p.product+" bp</td><td>"+fmt(p.forward.tm)+" / "+fmt(p.reverse.tm)+"（Δ"+fmt(p.dTm)+"）</td>"+
+    "<td>"+fmt(p.forward.gc*100,0)+"% / "+fmt(p.reverse.gc*100,0)+"%</td>"+
+    "<td>"+fmt(p.forward.hairpin)+" / "+fmt(p.reverse.hairpin)+"</td><td>"+fmt(p.heteroDimer)+"</td>"+
+    "<td><b>"+fmt(p.score)+"</b></td>";tb.appendChild(tr);});
+  $("pairNote").textContent=res.pairs.length?"建議退火溫度約比最低 Tm 低 3–5 °C；ΔG 單位 kcal/mol（37 °C），越負代表結構越穩定、越不利。":"";
+  drawPlot();}
+function runSingle(){const opts=readOpts();const a=analyzePrimer($("single").value,opts);
+  const cls=(v,lo,hi)=>v>=lo&&v<=hi?"good":(v<lo-2||v>hi+2?"bad":"warn");
+  $("singleOut").innerHTML="<span class='pill'>長度 "+a.len+" nt</span><span class='pill'>Tm <b class='"+cls(a.tm,55,65)+"'>"+fmt(a.tm)+" °C</b></span>"+
+  "<span class='pill'>GC "+fmt(a.gc*100,0)+"%</span><span class='pill'>髮夾 ΔG <b class='"+cls(a.hairpin,-2,0)+"'>"+fmt(a.hairpin)+"</b></span>"+
+  "<span class='pill'>自二聚體 ΔG <b class='"+cls(a.selfDimer,-3,0)+"'>"+fmt(a.selfDimer)+"</b></span>"+
+  "<span class='pill'>3′ 穩定性 ΔG "+fmt(a.threePrime)+"</span><span class='pill'>最長同聚物 "+a.homopolymer+"</span>"+
+  "<span class='pill'>3′ GC clamp "+(a.gcClamp?"有":"無")+"</span><span class='pill'>罰分 "+fmt(scorePrimer(a,opts))+"</span>";}
+function setTemplate(seed,len,gc){$("template").value=synthTemplate(seed,len,gc);runSearch();runSingle();}
+$("preset1").onclick=()=>setTemplate(12345,900,0.45);
+$("preset2").onclick=()=>setTemplate(987,900,0.62);
+$("search").onclick=runSearch;$("analyze").onclick=runSingle;
+for(const id of ["tmTarget","prodTarget","salt","conc"])$(id).addEventListener("input",()=>{syncLabels();drawPlot();});
+$("template").addEventListener("input",syncLabels);
+setTemplate(12345,900,0.45);
+window.__app={NN,clean,revComp,gcContent,calcTm,hairpinDG,dimerDG,threePrimeDG,maxHomopolymer,
+  analyzePrimer,scorePrimer,searchPairs,synthTemplate,state};
+</script></body></html>
